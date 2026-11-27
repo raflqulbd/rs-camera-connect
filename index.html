@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RS Camera Connect</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#080b10;color:#f4f6f8;font-family:system-ui,-apple-system,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,560px);background:#121923;border:1px solid #293444;border-radius:22px;padding:24px;box-shadow:0 18px 60px #0008}
+h1{margin:0 0 6px;font-size:25px}p{color:#b7c2d0;line-height:1.5}.tag{color:#9fb4ca;font-size:13px;letter-spacing:.12em}
+label{display:block;margin:16px 0 7px;color:#d8e0e9}input,button{width:100%;border-radius:12px;padding:13px 14px;font:inherit}
+input{background:#0b1119;border:1px solid #354357;color:white}
+button{border:0;background:#e7edf5;color:#101722;font-weight:700;margin-top:12px;cursor:pointer}
+button.secondary{background:#263447;color:#f4f6f8}button:disabled{opacity:.45;cursor:not-allowed}
+video{width:100%;background:#05070a;border-radius:14px;margin-top:16px;max-height:55vh}
+#status{padding:12px;border-radius:10px;background:#0b1119;margin-top:14px;color:#cbd6e2;min-height:44px}
+.note{font-size:13px;color:#9ba9b9}.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <div class="tag">PRIVATE • CONSENT-BASED</div>
+  <h1>RS Camera Connect</h1>
+  <p>ক্যামেরা শেয়ার করতে অন্য ফোনের মালিককে নিজে অনুমতি দিতে হবে। গোপনে ক্যামেরা চালু হয় না।</p>
+
+  <label for="room">ব্যক্তিগত রুম কোড</label>
+  <input id="room" maxlength="32" autocomplete="off" placeholder="যেমন: RS-7K4P9Q">
+  <p class="note">একই কোড দুই ফোনে দিতে হবে। অনুমান করা কঠিন এমন নতুন কোড ব্যবহার করুন এবং অপরিচিত কাউকে দেবেন না।</p>
+
+  <section id="choose">
+    <button id="cameraBtn">এই ফোনটি ক্যামেরা শেয়ার করবে</button>
+    <button class="secondary" id="viewerBtn">এই ফোনে লাইভ ভিডিও দেখব</button>
+  </section>
+
+  <section id="cameraPanel" class="hidden">
+    <p>ক্যামেরা চালু করতে নিচের বোতাম চাপুন। ব্রাউজার ক্যামেরার অনুমতি চাইবে এবং ভিডিও শেয়ার শুরু হলে তা স্ক্রিনে দেখা যাবে।</p>
+    <button id="startBtn">অনুমতি দিয়ে ক্যামেরা চালু করুন</button>
+    <button class="secondary" id="stopBtn" disabled>শেয়ার বন্ধ করুন</button>
+    <video id="localVideo" autoplay playsinline muted></video>
+  </section>
+
+  <section id="viewerPanel" class="hidden">
+    <p>ক্যামেরা-ফোনটি একই রুম কোড দিয়ে যুক্ত হয়ে শেয়ার শুরু করলে ভিডিও এখানে দেখা যাবে।</p>
+    <video id="remoteVideo" autoplay playsinline controls></video>
+  </section>
+
+  <div id="status" role="status" aria-live="polite">প্রথমে রুম কোড লিখুন।</div>
+  <p class="note">ভিডিও এই অ্যাপে রেকর্ড বা সংরক্ষণ করা হয় না। সংযোগের জন্য HTTPS ও ইন্টারনেট দরকার।</p>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const $ = id => document.getElementById(id);
+let pc = null, stream = null, role = null, room = "";
+const iceServers = [{urls:"stun:stun.l.google.com:19302"}];
+
+function status(msg){ $("status").textContent = msg; }
+function validRoom(){ room = $("room").value.trim(); if(!/^[A-Za-z0-9-]{6,32}$/.test(room)){status("৬–৩২ অক্ষরের রুম কোড লিখুন (ইংরেজি অক্ষর, সংখ্যা বা হাইফেন)।");return false;} return true; }
+function setup(roleName){
+  if(!validRoom()) return;
+  role = roleName;
+  $("choose").classList.add("hidden");
+  $(roleName==="camera"?"cameraPanel":"viewerPanel").classList.remove("hidden");
+  socket.emit("join-room",{room,role});
+  status("রুমে যুক্ত হওয়ার চেষ্টা চলছে…");
+}
+function makePC(){
+  if(pc) return pc;
+  pc = new RTCPeerConnection({iceServers});
+  pc.onicecandidate = e => { if(e.candidate) socket.emit("ice-candidate",e.candidate); };
+  pc.onconnectionstatechange = () => status("সংযোগের অবস্থা: "+pc.connectionState);
+  pc.ontrack = e => { $("remoteVideo").srcObject = e.streams[0]; status("লাইভ ভিডিও সংযুক্ত হয়েছে।"); };
+  if(role==="camera" && stream) stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+  return pc;
+}
+$("cameraBtn").onclick=()=>setup("camera");
+$("viewerBtn").onclick=()=>setup("viewer");
+$("startBtn").onclick=async()=>{
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"},audio:false});
+    $("localVideo").srcObject=stream; $("stopBtn").disabled=false; $("startBtn").disabled=true;
+    const connection=makePC();
+    const offer=await connection.createOffer(); await connection.setLocalDescription(offer);
+    socket.emit("offer",offer);
+    status("ক্যামেরা শেয়ার হচ্ছে। বন্ধ করতে “শেয়ার বন্ধ করুন” চাপুন।");
+  }catch(e){status("ক্যামেরা চালু হয়নি: "+e.message+". HTTPS ও ক্যামেরার অনুমতি পরীক্ষা করুন।");}
+};
+$("stopBtn").onclick=()=>{
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  if(pc) pc.close(); pc=null; stream=null;
+  $("localVideo").srcObject=null; $("stopBtn").disabled=true; $("startBtn").disabled=false;
+  socket.disconnect(); status("ক্যামেরা শেয়ার বন্ধ করা হয়েছে।");
+};
+socket.on("joined",()=>status("রুমে যুক্ত হয়েছেন। অন্য ফোনটি যুক্ত হওয়ার অপেক্ষা করুন।"));
+socket.on("room-full",()=>status("এই রুমে ইতিমধ্যে দুইটি ডিভাইস যুক্ত আছে।"));
+socket.on("peer-ready",async()=>{
+  if(role==="viewer") status("ক্যামেরা-ফোন যুক্ত হয়েছে। ভিডিও আসার অপেক্ষা করুন।");
+});
+socket.on("offer",async offer=>{
+  if(role!=="viewer") return;
+  const connection=makePC();
+  await connection.setRemoteDescription(offer);
+  const answer=await connection.createAnswer(); await connection.setLocalDescription(answer);
+  socket.emit("answer",answer);
+});
+socket.on("answer",async answer=>{if(role==="camera"&&pc) await pc.setRemoteDescription(answer);});
+socket.on("ice-candidate",async candidate=>{try{if(pc) await pc.addIceCandidate(candidate);}catch(e){}});
+socket.on("peer-left",()=>status("অন্য ফোনটি সংযোগ বিচ্ছিন্ন করেছে।"));
+</script>
+</body>
+</html>
