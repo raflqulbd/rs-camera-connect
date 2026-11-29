@@ -15,8 +15,7 @@ const PASSWORD = process.env.CAMLINK_PASSWORD;
 const SESSION_MS = 24 * 60 * 60 * 1000;
 
 function makeToken(expiry) {
-  const signature = crypto
-    .createHmac("sha256", PASSWORD)
+  const signature = crypto.createHmac("sha256", PASSWORD)
     .update("RS-CamLink|" + expiry)
     .digest("hex");
   return expiry + "." + signature;
@@ -33,8 +32,7 @@ function validSession(cookieHeader = "") {
     })
   );
 
-  const token = cookies.rs_camlink_session || "";
-  const parts = token.split(".");
+  const parts = (cookies.rs_camlink_session || "").split(".");
   if (parts.length !== 2) return false;
 
   const expiry = Number(parts[0]);
@@ -52,8 +50,7 @@ app.post("/api/login", (req, res) => {
     return res.status(503).json({ error: "Password not configured" });
   }
 
-  const supplied = String(req.body?.password || "");
-  const a = Buffer.from(supplied);
+  const a = Buffer.from(String(req.body?.password || ""));
   const b = Buffer.from(PASSWORD);
 
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -61,16 +58,14 @@ app.post("/api/login", (req, res) => {
   }
 
   const expiry = Date.now() + SESSION_MS;
-  res.setHeader(
-    "Set-Cookie",
+  res.setHeader("Set-Cookie",
     `rs_camlink_session=${makeToken(expiry)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400`
   );
   res.json({ ok: true });
 });
 
 app.post("/api/logout", (_req, res) => {
-  res.setHeader(
-    "Set-Cookie",
+  res.setHeader("Set-Cookie",
     "rs_camlink_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"
   );
   res.json({ ok: true });
@@ -102,16 +97,31 @@ io.on("connection", socket => {
     }
 
     const existing = io.sockets.adapter.rooms.get(room);
+
     if (existing && existing.size >= 2) {
       socket.emit("room-full");
       return;
+    }
+
+    if (existing) {
+      for (const id of existing) {
+        const peer = io.sockets.sockets.get(id);
+        if (peer && peer.data.role === role) {
+          socket.emit("room-full");
+          return;
+        }
+      }
     }
 
     socket.join(room);
     socket.data.room = room;
     socket.data.role = role;
 
-    socket.to(room).emit("peer-ready", { role });
+    if (existing && existing.size > 0) {
+      socket.emit("peer-ready", { role: "peer" });
+      socket.to(room).emit("peer-ready", { role });
+    }
+
     socket.emit("joined", { role });
   });
 
